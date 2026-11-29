@@ -192,6 +192,12 @@ namespace ViewDB
         public List<CustomerRevenueRow> TopCustomersByRevenue(int ownerId, string displayCurrency)
         {
             var rows = new List<CustomerRevenueRow>();
+            // TODO(audit): GROUP BY includes I.[currency], so a customer with invoices in
+            // multiple currencies appears as separate rows. Amounts are individually
+            // converted to displayCurrency below and then added to the list independently,
+            // causing the same customer to appear more than once and the ORDER BY in the
+            // SQL to be meaningless post-conversion. Fix: aggregate per C.[id] only in a
+            // subquery, or merge rows in C# by CustomerId after conversion.
             string sql = @"
                 SELECT C.[id] AS cid, C.[businessName] AS name,
                        SUM(I.[total])     AS invoiced,
@@ -392,6 +398,9 @@ namespace ViewDB
                 }
 
                 // --- Customer concentration: YTD revenue (Paid) per customer
+                // TODO(audit): Same multi-currency GROUP BY problem as TopCustomersByRevenue.
+                // A customer with ILS + USD invoices produces two rows; topRev only captures
+                // the highest single-row amount, not the customer's true combined total.
                 string concSql = @"
                     SELECT C.[id] AS cid, C.[businessName] AS name,
                            SUM(I.[total]) AS rev, I.[currency] AS cur
