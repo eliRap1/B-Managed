@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using BManagedWeb.bsrv;
 using Microsoft.AspNetCore.Mvc;
@@ -180,9 +181,10 @@ namespace BManagedWeb.Pages
                 .ToArray());
             if (prefix.Length < 2) prefix = "BMNG";
             const string alpha = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // skip ambiguous I/O/0/1
-            var rnd = new Random();
-            var tail = new string(Enumerable.Range(0, 4).Select(_ => alpha[rnd.Next(alpha.Length)]).ToArray());
-            return prefix + "-" + tail;
+            var tail = new char[4];
+            for (int i = 0; i < 4; i++)
+                tail[i] = alpha[RandomNumberGenerator.GetInt32(alpha.Length)];
+            return prefix + "-" + new string(tail);
         }
     }
 }
