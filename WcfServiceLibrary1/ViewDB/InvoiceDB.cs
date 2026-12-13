@@ -136,9 +136,18 @@ namespace ViewDB
 
         public string NextInvoiceNumber()
         {
-            object r = SelectScalar("SELECT MAX([id]) FROM [Invoices]");
+            // Count invoices issued in the current calendar year so the
+            // sequence resets to -00001 each January. Using COUNT(*) per
+            // year (rather than the global MAX([id])) ensures INV-2027-00001
+            // is the first invoice of 2027 regardless of how many invoices
+            // existed in prior years.
+            // Single-user MS Access: no concurrency risk.
+            int year = DateTime.Today.Year;
+            object r = SelectScalar(
+                "SELECT COUNT(*) FROM [Invoices] WHERE YEAR([issueDate]) = ?",
+                new OleDbParameter("@y", year));
             int next = (r != null && r != DBNull.Value) ? Convert.ToInt32(r) + 1 : 1;
-            return $"INV-{DateTime.Today:yyyy}-{next:D5}";
+            return $"INV-{year:D4}-{next:D5}";
         }
 
         public int Insert(Invoice i)

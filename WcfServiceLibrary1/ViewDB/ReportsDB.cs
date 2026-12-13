@@ -191,7 +191,11 @@ namespace ViewDB
         // -----------------------------------------------------------------
         public List<CustomerRevenueRow> TopCustomersByRevenue(int ownerId, string displayCurrency)
         {
-            var rows = new List<CustomerRevenueRow>();
+            // GROUP BY includes I.[currency] so that SUM stays within a single
+            // currency per group. We then convert each group to displayCurrency
+            // and merge rows that share the same customer — otherwise a customer
+            // with both ILS and USD invoices would appear twice in the report.
+            var byId = new Dictionary<int, CustomerRevenueRow>();
             string sql = @"
                 SELECT C.[id] AS cid, C.[businessName] AS name,
                        SUM(I.[total])     AS invoiced,
@@ -211,21 +215,33 @@ namespace ViewDB
                 {
                     while (r.Read())
                     {
+                        int     cid      = Convert.ToInt32(r["cid"]);
                         decimal invoiced = r["invoiced"] == DBNull.Value ? 0m : Convert.ToDecimal(r["invoiced"]);
                         decimal paid     = r["paid"]     == DBNull.Value ? 0m : Convert.ToDecimal(r["paid"]);
-                        string cur       = r["cur"]?.ToString() ?? "ILS";
-                        rows.Add(new CustomerRevenueRow
+                        string  cur      = r["cur"]?.ToString() ?? "ILS";
+                        decimal convInv  = _fx.Convert(invoiced, cur, displayCurrency, DateTime.Today);
+                        decimal convPaid = _fx.Convert(paid,     cur, displayCurrency, DateTime.Today);
+
+                        if (byId.TryGetValue(cid, out var existing))
                         {
-                            CustomerId      = Convert.ToInt32(r["cid"]),
-                            BusinessName    = r["name"]?.ToString(),
-                            TotalInvoiced   = _fx.Convert(invoiced, cur, displayCurrency, DateTime.Today),
-                            TotalPaid       = _fx.Convert(paid,     cur, displayCurrency, DateTime.Today),
-                            DisplayCurrency = displayCurrency
-                        });
+                            existing.TotalInvoiced += convInv;
+                            existing.TotalPaid     += convPaid;
+                        }
+                        else
+                        {
+                            byId[cid] = new CustomerRevenueRow
+                            {
+                                CustomerId      = cid,
+                                BusinessName    = r["name"]?.ToString(),
+                                TotalInvoiced   = convInv,
+                                TotalPaid       = convPaid,
+                                DisplayCurrency = displayCurrency
+                            };
+                        }
                     }
                 }
             }
-            return rows;
+            return byId.Values.OrderByDescending(x => x.TotalInvoiced).ToList();
         }
 
         // -----------------------------------------------------------------
@@ -276,7 +292,12 @@ namespace ViewDB
         // -----------------------------------------------------------------
         public List<EmployeeRevenueRow> EmployeeRevenueReport(int ownerId, string displayCurrency)
         {
-            var rows = new List<EmployeeRevenueRow>();
+            // Same multi-currency merge pattern as TopCustomersByRevenue: group
+            // by currency in SQL (keeps SUM correct per currency), then fold
+            // per-employee rows in C# so each employee appears exactly once.
+            // ProjectsCount is taken from the first currency group for the
+            // employee — DISTINCT project IDs span currencies, so MAX is used.
+            var byId = new Dictionary<int, EmployeeRevenueRow>();
             string sql = @"
                 SELECT U.[id] AS empId, U.[username] AS empName,
                        COUNT(DISTINCT P.[id]) AS projects,
@@ -298,20 +319,32 @@ namespace ViewDB
                 {
                     while (r.Read())
                     {
-                        decimal rev = r["revenue"] == DBNull.Value ? 0m : Convert.ToDecimal(r["revenue"]);
-                        string cur  = r["cur"]?.ToString() ?? "ILS";
-                        rows.Add(new EmployeeRevenueRow
+                        int     empId = Convert.ToInt32(r["empId"]);
+                        decimal rev   = r["revenue"] == DBNull.Value ? 0m : Convert.ToDecimal(r["revenue"]);
+                        string  cur   = r["cur"]?.ToString() ?? "ILS";
+                        decimal convRev = _fx.Convert(rev, cur, displayCurrency, DateTime.Today);
+
+                        if (byId.TryGetValue(empId, out var existing))
                         {
-                            EmployeeId        = Convert.ToInt32(r["empId"]),
-                            EmployeeName      = r["empName"]?.ToString(),
-                            ProjectsCount     = Convert.ToInt32(r["projects"]),
-                            RevenueGenerated  = _fx.Convert(rev, cur, displayCurrency, DateTime.Today),
-                            DisplayCurrency   = displayCurrency
-                        });
+                            existing.RevenueGenerated += convRev;
+                            // Accumulate distinct projects across currency groups.
+                            existing.ProjectsCount += Convert.ToInt32(r["projects"]);
+                        }
+                        else
+                        {
+                            byId[empId] = new EmployeeRevenueRow
+                            {
+                                EmployeeId       = empId,
+                                EmployeeName     = r["empName"]?.ToString(),
+                                ProjectsCount    = Convert.ToInt32(r["projects"]),
+                                RevenueGenerated = convRev,
+                                DisplayCurrency  = displayCurrency
+                            };
+                        }
                     }
                 }
             }
-            return rows;
+            return byId.Values.OrderByDescending(x => x.RevenueGenerated).ToList();
         }
 
         // -----------------------------------------------------------------

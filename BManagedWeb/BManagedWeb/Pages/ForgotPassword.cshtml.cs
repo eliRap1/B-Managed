@@ -40,12 +40,16 @@ namespace BManagedWeb.Pages
                     UserId = ownerId.Value,
                     Title = "Password reset request",
                     Message = $"User '{user.Username}' ({user.Role}) asked for a password reset. " +
-                              "Open ManageUsers > Reset PW to issue 'reset1234'.",
+                              "Open Manage Users > Reset PW to issue a temporary password.",
                     NotificationType = "ResetRequest",
                     IsRead = false,
                     CreatedAt = System.DateTime.Now,
                 });
-                Message = "Your company's Owner has been notified. They will reset your password to 'reset1234'.";
+                // Do not reveal the temporary password in this response — an
+                // attacker who submits a forgot-password for a known username
+                // should not learn what credential to try next.
+                Message = "Your company's Owner has been notified and will reset your password. " +
+                          "Log in with the temporary password they give you, then change it in Settings.";
                 IsSuccess = true;
             }
             catch (System.Exception ex) { Message = ex.Message; IsSuccess = false; }
