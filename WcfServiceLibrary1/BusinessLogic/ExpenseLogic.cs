@@ -14,6 +14,12 @@ namespace BusinessLogic
     {
         private readonly ExpenseDB expDB = new ExpenseDB();
 
+        // TODO(audit): UpdateExpense / DeleteExpense / UploadReceipt take no ownerId and do not
+        // call Guards (unlike Customer/Project/Invoice logic), so any authenticated caller can
+        // modify or delete another tenant's expense by id. Fix: add *ForOwner variants (see
+        // DeleteCustomerForOwner) with a new Guards.RequireExpenseOwner + ExpenseDB.BelongsToOwner,
+        // and update IService1, Service1, both Connected Services proxies and the callers in
+        // BManagedWeb Pages/Owner/Expenses.cshtml.cs. Touches >5 files incl. generated code.
         public int  AddExpense(Expense e)              => expDB.Insert(e);
         public void UpdateExpense(Expense e)           => expDB.Update(e);
         public void DeleteExpense(int id)              => expDB.Delete(id);
