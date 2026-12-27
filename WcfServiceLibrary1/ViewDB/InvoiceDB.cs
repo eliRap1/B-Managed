@@ -34,6 +34,32 @@ namespace ViewDB
     {
         protected override Base NewEntity() => new Invoice();
 
+        private static readonly object _schemaLock = new object();
+        private static bool _schemaEnsured;
+
+        /// <summary>
+        /// Older .accdb files have no [contractId] column on Invoices, so the
+        /// contract link (and the Fulfilled-on-paid flow) was silently dropped.
+        /// Add it on first use, same pattern as ExpenseDB.recurringKind.
+        /// </summary>
+        public InvoiceDB()
+        {
+            if (_schemaEnsured) return;
+            lock (_schemaLock)
+            {
+                if (_schemaEnsured) return;
+                using (var conn = GetConnection())
+                using (var cmd = new OleDbCommand("ALTER TABLE [Invoices] ADD COLUMN [contractId] LONG", conn))
+                {
+                    try { conn.Open(); cmd.ExecuteNonQuery(); }
+                    catch (OleDbException) { /* column already exists - ignore */ }
+                    catch (Exception ex)
+                    { System.Diagnostics.Debug.WriteLine("AddColumn(Invoices.contractId): " + ex.Message); }
+                }
+                _schemaEnsured = true;
+            }
+        }
+
         protected override void CreateModel(Base entity)
         {
             base.CreateModel(entity);
@@ -59,6 +85,11 @@ namespace ViewDB
                 i.PaidDate = v == DBNull.Value ? (DateTime?)null : DateTime.Parse(v.ToString());
             } catch { }
             try { i.Notes      = reader["notes"].ToString(); }             catch { }
+            try
+            {
+                var v = reader["contractId"];
+                i.ContractId = v == DBNull.Value ? (int?)null : Convert.ToInt32(v);
+            } catch { }
         }
 
         public Invoice GetById(int id)
@@ -145,8 +176,8 @@ namespace ViewDB
         {
             string sql = @"INSERT INTO [Invoices]
                 ([invoiceNumber],[projectId],[customerId],[issueDate],[dueDate],
-                 [subtotal],[vatRate],[vatAmount],[total],[currency],[status],[paidDate],[notes])
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)";
+                 [subtotal],[vatRate],[vatAmount],[total],[currency],[status],[paidDate],[notes],[contractId])
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
             using (var conn = GetConnection())
             using (var cmd = new OleDbCommand(sql, conn))
             {
@@ -163,6 +194,7 @@ namespace ViewDB
                 cmd.Parameters.Add(new OleDbParameter("@st",  OleDbType.VarWChar, 20)  { Value = i.Status ?? "Draft" });
                 cmd.Parameters.Add(new OleDbParameter("@pd",  OleDbType.Date)          { Value = (object)i.PaidDate ?? DBNull.Value });
                 cmd.Parameters.Add(new OleDbParameter("@no",  OleDbType.LongVarWChar)  { Value = (object)i.Notes ?? DBNull.Value });
+                cmd.Parameters.Add(new OleDbParameter("@ct",  OleDbType.Integer)       { Value = (i.ContractId.HasValue && i.ContractId.Value > 0) ? (object)i.ContractId.Value : DBNull.Value });
                 conn.Open();
                 cmd.ExecuteNonQuery();
                 using (var idCmd = new OleDbCommand("SELECT @@IDENTITY", conn))
